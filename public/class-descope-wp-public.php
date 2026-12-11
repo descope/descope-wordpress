@@ -204,12 +204,15 @@ class Descope_Wp_Public
             session_start();
         }
         $state = bin2hex(random_bytes(16));
+        // site_url() here sees login URL filters added after plugin load; the token request must reuse this exact value
+        $redirect_uri = site_url('/wp-login.php?action=oidc_callback');
         $_SESSION['descope_oidc_state'] = $state;
         $_SESSION['descope_oidc_return_to'] = (string) $this->return_to;
+        $_SESSION['descope_oidc_redirect_uri'] = $redirect_uri;
         
         $auth_url = get_option('descope_authorization_endpoint') . '?' . http_build_query([
             'client_id' => $this->client_id,
-            'redirect_uri' => site_url('/wp-login.php?action=oidc_callback'),
+            'redirect_uri' => $redirect_uri,
             'response_type' => 'code',
             'scope' => 'openid profile email',
             'state' => $state,
@@ -237,7 +240,8 @@ class Descope_Wp_Public
             // Verify state parameter against the browser session to prevent login CSRF
             $expected = isset($_SESSION['descope_oidc_state']) ? $_SESSION['descope_oidc_state'] : '';
             $return_path = isset($_SESSION['descope_oidc_return_to']) ? $_SESSION['descope_oidc_return_to'] : '';
-            unset($_SESSION['descope_oidc_state'], $_SESSION['descope_oidc_return_to']);
+            $redirect_uri = isset($_SESSION['descope_oidc_redirect_uri']) ? (string) $_SESSION['descope_oidc_redirect_uri'] : '';
+            unset($_SESSION['descope_oidc_state'], $_SESSION['descope_oidc_return_to'], $_SESSION['descope_oidc_redirect_uri']);
 
             if (!isset($_GET['state']) || !is_string($_GET['state']) || $_GET['state'] === '') {
                 throw new Exception('State parameter missing from callback');
@@ -249,7 +253,7 @@ class Descope_Wp_Public
             $return_url = home_url($return_path);
 
             // Exchange authorization code for tokens
-            $tokens = $this->exchangeAuthorizationCodeForTokens($_GET['code']);
+            $tokens = $this->exchangeAuthorizationCodeForTokens($_GET['code'], $redirect_uri ?: $this->redirect_uri);
 
             // Fetch user info using access token
             $access_token = $tokens['access_token'];
@@ -360,14 +364,14 @@ class Descope_Wp_Public
         return $output_string;
     }
 
-    private function exchangeAuthorizationCodeForTokens($authorization_code)
+    private function exchangeAuthorizationCodeForTokens($authorization_code, $redirect_uri)
     {
         $response = wp_remote_post($this->token_endpoint, [
             'headers' => descope_wp_sdk_headers(),
             'body' => [
                 'grant_type' => 'authorization_code',
                 'code' => $authorization_code,
-                'redirect_uri' => $this->redirect_uri,
+                'redirect_uri' => $redirect_uri,
                 'client_id' => $this->client_id,
                 'client_secret' => $this->client_secret,
             ],
